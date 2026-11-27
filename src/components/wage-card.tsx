@@ -9,6 +9,7 @@ import {
   EMPTY_EXTRAS,
   formatEur,
   monthKey,
+  ratesForMonth,
 } from "@/lib/payroll";
 import { useShiftStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -39,12 +40,13 @@ export function WageCard({
 
   const key = monthKey(cursor);
   const extras = monthExtras[key] ?? EMPTY_EXTRAS;
+  const effectiveCfg = ratesForMonth(payroll, monthExtras, key);
   const p = computeMonthPayroll({
     days,
     cursor,
     standardDailyHours,
     patternStart,
-    cfg: payroll,
+    cfg: effectiveCfg,
     extras,
     times: { morningStart, morningEnd, nightStart, nightEnd, shift8Start, shift8End, shift8PmStart, shift8PmEnd },
     pattern,
@@ -172,13 +174,28 @@ export function WageCard({
                 onCommit={(v) => setMonthExtras(key, { fundHoursOverride: v > 0 ? v : undefined })}
               />
               <NumberField
+                label="PPÚ od tohto mesiaca (€/h)"
+                value={effectiveCfg.ppuRate}
+                onCommit={(v) => v > 0 && v !== effectiveCfg.ppuRate && setMonthExtras(key, { ppuRateFrom: v })}
+              />
+              <NumberField
+                label="So/Ne príplatok od tohto mesiaca (€/h)"
+                value={effectiveCfg.weekendRate}
+                onCommit={(v) => v > 0 && v !== effectiveCfg.weekendRate && setMonthExtras(key, { weekendRateFrom: v })}
+              />
+              <NumberField
+                label="Tarifný plat od tohto mesiaca (€)"
+                value={effectiveCfg.tariffMonthly}
+                onCommit={(v) => v > 0 && v !== effectiveCfg.tariffMonthly && setMonthExtras(key, { tariffMonthlyFrom: v })}
+              />
+              <NumberField
                 label="Ročné zúčt. dane (€)"
                 value={extras.annualTaxSettlement ?? 0}
                 onCommit={(v) => setMonthExtras(key, { annualTaxSettlement: v !== 0 ? v : undefined })}
               />
             </div>
             <p className="mt-1 text-2xs text-subtle">
-              Väčšinu mesiacov necháš oboje na 0. "Fond" použi len keď sa automatický odhad
+              Väčšinu mesiacov nemeníš nič. Sadzby 'od tohto mesiaca' (PPÚ sa mení každý štvrťrok) platia aj pre ďalšie mesiace, staré mesiace sa nezmenia. "Fond" použi len keď sa automatický odhad
               rozchádza s páskou (odpíš "Úväzok" z pásky). "Ročné zúčt. dane" je jednorazová
               položka (zvyčajne raz ročne) — zadaj ako kladné číslo (refundácia), aj keď je na
               páske so znamienkom mínus.

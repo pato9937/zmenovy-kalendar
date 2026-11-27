@@ -99,6 +99,9 @@ export interface MonthExtras {
   vacationHours: number;
   fundHoursOverride?: number; // Ak zadané, použije sa NAMIESTO vypočítaného fondu — zadaj priamo číslo "Úväzok" z pásky (kolíše mesiac čo mesiac, napr. 176h alebo 132h, nedá sa spoľahlivo predpočítať)
   balanceAdjustmentHours?: number; // Prenesené saldo nadčasov z predošlého mesiaca (napr. "Saldo nadčasov" z poslednej pásky) — appka si ho naprieč mesiacmi nepamätá sama, zadaj ho ručne každý mesiac nanovo. Vypláca sa max. 32h/mesiac.
+  tariffMonthlyFrom?: number; // Tarifný plat platný OD tohto mesiaca (platí aj pre ďalšie mesiace)
+  ppuRateFrom?: number; // PPÚ (€/h) platné OD tohto mesiaca — mení sa každý štvrťrok
+  weekendRateFrom?: number; // Príplatok So/Ne (€/h) platný OD tohto mesiaca
   annualTaxSettlement?: number; // Jednorazová položka "Ročné zúčt.dane" z pásky (raz ročne) — zadaj ako KLADNÉ číslo (refundácia), pripočíta sa priamo k čistej mzde
 }
 
@@ -108,6 +111,10 @@ const DAY_MINS = 24 * 60;
 
 export function monthKey(cursor: Date): string {
   return `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}`;
+}
+
+export function floorCents(n: number): number {
+  return Math.floor(n * 100 + 1e-7) / 100;
 }
 
 export function roundCents(n: number): number {
@@ -352,6 +359,24 @@ export function computeMonthPayroll(opts: {
         (kind === "shift8" && shift.start === times.shift8PmStart && shift.end === times.shift8PmEnd);
       if (isDefaultTiming && cfg.earlyArrivalMinutes > 0) {
         paid = roundCents(paid + cfg.earlyArrivalMinutes / 60);
+      } else {
+        // Zadaný skorší príchod: firma kreditu je len po CELÝCH 15 min nadol
+        // (príchod 14 min skôr = 0, 15-29 min = 15, 30-44 min = 30 ...).
+        // Potvrdené: víkendové zmeny 4 x 11,5 h = 46 h (10/2026), 45,75 h (09/2026).
+        const noms: string[] =
+          kind === "morning" ? [times.morningStart]
+          : kind === "night" ? [times.nightStart]
+          : kind === "shift8" ? [times.shift8Start, times.shift8PmStart]
+          : [];
+        let best: { nominal: string; early: number } | null = null;
+        for (const nominal of noms) {
+          const early = (toMinutes(nominal) - toMinutes(shift.start) + 1440) % 1440;
+          if (early > 0 && early < 360 && (!best || early < best.early)) best = { nominal, early };
+        }
+        if (best) {
+          const credit = Math.floor(best.early / 15) * 15;
+          paid = roundCents(netWorkHours(kind, best.nominal, shift.end, BREAK_12H) + credit / 60);
+        }
       }
       workHours += paid;
       const prem = shiftPremiumHours(iso, shift.start, shift.end, paid, cfg);
@@ -455,11 +480,11 @@ export function computeMonthPayroll(opts: {
       halfYear,
   );
 
-  const health = roundCents((gross + cfg.ddsEmployerTaxable) * (cfg.healthRate / 100)); // základ = hrubá + príspevok zamestnávateľa na DDS (potvrdené 12/2025–09/2026)
-  const sickness = roundCents(gross * (cfg.sicknessRate / 100));
-  const disability = roundCents(gross * (cfg.disabilityRate / 100));
-  const pension = roundCents(gross * (cfg.pensionRate / 100));
-  const unemployment = roundCents(gross * (cfg.unemploymentRate / 100));
+  const health = floorCents((gross + cfg.ddsEmployerTaxable) * (cfg.healthRate / 100)); // základ = hrubá + príspevok zamestnávateľa na DDS (potvrdené 12/2025–09/2026)
+  const sickness = floorCents(gross * (cfg.sicknessRate / 100));
+  const disability = floorCents(gross * (cfg.disabilityRate / 100));
+  const pension = floorCents(gross * (cfg.pensionRate / 100));
+  const unemployment = floorCents(gross * (cfg.unemploymentRate / 100));
   const insurance = roundCents(health + sickness + disability + pension + unemployment);
   const preNczd = roundCents(gross - insurance + cfg.ddsEmployerTaxable);
   const nczd = monthlyNczd(cfg);
@@ -509,4 +534,24 @@ export function computeMonthPayroll(opts: {
     annualTaxSettlement: roundCents(annualTaxSettlement),
     net,
   };
+}
+/**
+ * Sadzby, ktoré sa v čase menia (tarifný plat, PPÚ každý štvrťrok, príplatok So/Ne),
+ * sa zadávajú "od mesiaca" - platia pre tento aj ďalšie mesiace, staré mesiace sa nezmenia.
+ * Mesiace bez zadanej hodnoty používajú základné nastavenie z Mzdových sadzieb.
+ */
+export function ratesForMonth(
+  cfg: PayrollConfig,
+  monthExtras: Record<string, MonthExtras>,
+  key: string,
+): PayrollConfig {
+  const out = { ...cfg };
+  for (const k of Object.keys(monthExtras).sort()) {
+    if (k > key) break;
+    const e = monthExtras[k];
+    if (e.tariffMonthlyFrom && e.tariffMonthlyFrom > 0) out.tariffMonthly = e.tariffMonthlyFrom;
+    if (e.ppuRateFrom && e.ppuRateFrom > 0) out.ppuRate = e.ppuRateFrom;
+    if (e.weekendRateFrom && e.weekendRateFrom > 0) out.weekendRate = e.weekendRateFrom;
+  }
+  return out;
 }
