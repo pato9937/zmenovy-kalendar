@@ -113,6 +113,11 @@ export function monthKey(cursor: Date): string {
   return `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}`;
 }
 
+function minutesToHHMM(total: number): string {
+  const m = ((total % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
 export function floorCents(n: number): number {
   return Math.floor(n * 100 + 1e-7) / 100;
 }
@@ -197,6 +202,7 @@ export function shiftPremiumHours(
   end: string,
   paidHours: number,
   cfg: PayrollConfig,
+  fixedBreakPerWindow?: number,
 ): PremiumHours {
   let clockMins = toMinutes(end) - toMinutes(start);
   if (clockMins <= 0) clockMins += DAY_MINS;
@@ -208,9 +214,23 @@ export function shiftPremiumHours(
   const aft = windows(cfg.afternoonFrom, cfg.afternoonTo);
   const nit = windows(cfg.nightFrom, cfg.nightTo);
   const out: PremiumHours = { paid: paidHours, afternoon: 0, night: 0, weekend: 0, holiday: 0 };
-  for (const seg of segments(iso, start, end)) {
-    out.afternoon += (sumOverlap(seg.span, aft) / 60) * factor;
-    out.night += (sumOverlap(seg.span, nit) / 60) * factor;
+  if (fixedBreakPerWindow !== undefined) {
+    // 12h zmeny: firma odpočíta z hodín v každom okne (poobedné/nočné) pol hodiny
+    // prestávky, nie pomerne. Potvrdené na páske 10/2026: poobedný 66,0 h a nočný
+    // 67,5 h presne (18 zmien), september 2026 (nočná zmena 7,5 h).
+    let aftMin = 0;
+    let nitMin = 0;
+    for (const seg of segments(iso, start, end)) {
+      aftMin += sumOverlap(seg.span, aft);
+      nitMin += sumOverlap(seg.span, nit);
+    }
+    out.afternoon = Math.max(0, aftMin / 60 - fixedBreakPerWindow);
+    out.night = Math.max(0, nitMin / 60 - fixedBreakPerWindow);
+  } else {
+    for (const seg of segments(iso, start, end)) {
+      out.afternoon += (sumOverlap(seg.span, aft) / 60) * factor;
+      out.night += (sumOverlap(seg.span, nit) / 60) * factor;
+    }
   }
   // So/Ne: celá zmena sa posudzuje podľa dňa, kedy ZAČÍNA (potvrdené na
   // pásky apríl 2026: 6 víkendových zmien × 11 h = 66 h; september 2026:
@@ -342,6 +362,7 @@ export function computeMonthPayroll(opts: {
       perDiemTotal += shift?.perDiem ?? 0;
     } else if (kind !== "off" && shift?.start && shift?.end) {
       let paid = netWorkHours(kind, shift.start, shift.end, BREAK_12H);
+      let winStart = shift.start; // začiatok poobedného/nočného okna = kreditovaný príchod
       // Predvolený "skorší príchod" (napr. 15 min) sa pripočíta len na
       // dni, kde je čas zmeny presne štandardný (06:00–18:00 /
       // 18:00–06:00) — teda si ho v ten deň ručne needitoval. Ak si
@@ -359,6 +380,7 @@ export function computeMonthPayroll(opts: {
         (kind === "shift8" && shift.start === times.shift8PmStart && shift.end === times.shift8PmEnd);
       if (isDefaultTiming && cfg.earlyArrivalMinutes > 0) {
         paid = roundCents(paid + cfg.earlyArrivalMinutes / 60);
+        winStart = minutesToHHMM(toMinutes(shift.start) - cfg.earlyArrivalMinutes);
       } else {
         // Zadaný skorší príchod: firma kreditu je len po CELÝCH 15 min nadol
         // (príchod 14 min skôr = 0, 15-29 min = 15, 30-44 min = 30 ...).
@@ -376,10 +398,18 @@ export function computeMonthPayroll(opts: {
         if (best) {
           const credit = Math.floor(best.early / 15) * 15;
           paid = roundCents(netWorkHours(kind, best.nominal, shift.end, BREAK_12H) + credit / 60);
+          winStart = minutesToHHMM(toMinutes(best.nominal) - credit);
         }
       }
       workHours += paid;
-      const prem = shiftPremiumHours(iso, shift.start, shift.end, paid, cfg);
+      const prem = shiftPremiumHours(
+        iso,
+        winStart,
+        shift.end,
+        paid,
+        cfg,
+        kind === "morning" || kind === "night" ? BREAK_12H / 2 : undefined,
+      );
       afternoonHours += prem.afternoon;
       nightHours += prem.night;
       weekendHours += prem.weekend;

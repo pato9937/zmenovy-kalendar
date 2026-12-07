@@ -253,8 +253,8 @@ function DayCell({
         </span>
       ) : null}
       {kind !== "off" && kind !== "vacation" && kind !== "trip" && kind !== "pn" && shift ? (
-        <span className="mt-auto w-full truncate whitespace-nowrap text-2xs font-medium tabular-nums leading-tight">
-          {formatTimeShort(shift.start)}–{formatTimeShort(shift.end)}
+        <span className="mt-auto w-full text-2xs font-medium tabular-nums leading-tight">
+          {formatTimeShort(shift.start)}–{"\u200b"}{formatTimeShort(shift.end)}
           {shift.end && shift.start && shift.end <= shift.start ? (
             <span className="opacity-70">+1</span>
           ) : null}
