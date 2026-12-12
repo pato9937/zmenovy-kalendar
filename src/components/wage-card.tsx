@@ -9,6 +9,7 @@ import {
   EMPTY_EXTRAS,
   formatEur,
   monthKey,
+  halfYearPay,
   ratesForMonth,
 } from "@/lib/payroll";
 import { useShiftStore } from "@/lib/store";
@@ -172,6 +173,14 @@ export function WageCard({
                 label="Fond — Úväzok (h)"
                 value={extras.fundHoursOverride ?? 0}
                 onCommit={(v) => setMonthExtras(key, { fundHoursOverride: v > 0 ? v : undefined })}
+              />
+              <NumberField
+                label="Polročná prémia — skutočná suma (€)"
+                value={p.halfYear}
+                onCommit={(v) => {
+                  const formula = halfYearPay(cursor.getMonth() + 1, effectiveCfg);
+                  setMonthExtras(key, { halfYearOverride: v === formula ? undefined : Math.max(0, v) });
+                }}
               />
               <NumberField
                 label="PPÚ od tohto mesiaca (€/h)"

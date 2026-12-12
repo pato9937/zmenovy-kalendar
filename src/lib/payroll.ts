@@ -99,6 +99,7 @@ export interface MonthExtras {
   vacationHours: number;
   fundHoursOverride?: number; // Ak zadané, použije sa NAMIESTO vypočítaného fondu — zadaj priamo číslo "Úväzok" z pásky (kolíše mesiac čo mesiac, napr. 176h alebo 132h, nedá sa spoľahlivo predpočítať)
   balanceAdjustmentHours?: number; // Prenesené saldo nadčasov z predošlého mesiaca (napr. "Saldo nadčasov" z poslednej pásky) — appka si ho naprieč mesiacmi nepamätá sama, zadaj ho ručne každý mesiac nanovo. Vypláca sa max. 32h/mesiac.
+  halfYearOverride?: number; // Skutočná suma polročnej prémie (firma ju po dlhšej PN kráti, napr. 453 € namiesto 755 €); ak nie je zadaná, počíta sa polovica tarifného platu
   tariffMonthlyFrom?: number; // Tarifný plat platný OD tohto mesiaca (platí aj pre ďalšie mesiace)
   ppuRateFrom?: number; // PPÚ (€/h) platné OD tohto mesiaca — mení sa každý štvrťrok
   weekendRateFrom?: number; // Príplatok So/Ne (€/h) platný OD tohto mesiaca
@@ -287,7 +288,7 @@ function attendanceFor(month: number, cfg: PayrollConfig): number {
   return cfg.attendance;
 }
 
-function halfYearPay(month: number, cfg: PayrollConfig): number {
+export function halfYearPay(month: number, cfg: PayrollConfig): number {
   if (!cfg.halfYearMonths.includes(month)) return 0;
   return roundCents(cfg.tariffMonthly / 2);
 }
@@ -493,7 +494,8 @@ export function computeMonthPayroll(opts: {
   const month = opts.cursor.getMonth() + 1;
   const travel = workHours > 0 ? cfg.travel : 0;
   const attendance = pnDays === 0 && (workHours > 0 || vacationHours > 0) ? attendanceFor(month, cfg) : 0; // v mesiaci s PN sa prítomnostná neplatí (páska 09/2026)
-  const halfYear = halfYearPay(month, cfg);
+  const halfYear =
+    extras.halfYearOverride !== undefined ? roundCents(extras.halfYearOverride) : halfYearPay(month, cfg);
 
   const gross = roundCents(
     base +
